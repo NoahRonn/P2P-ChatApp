@@ -20,6 +20,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Navigation;
 using System.Windows.Shapes;
 using System.Xml.Linq;
+using System.Diagnostics;
 using static ChatApp.ProtocolMessage;
 
 
@@ -48,7 +49,7 @@ namespace ChatApp
         public string? Message { get; set; } = string.Empty;
         public string? Name { get; set; }
 
-
+        [JsonConstructor]
         public ProtocolMessage(MessageType Messagetype, DateTime Date, String? Message, String? Name)
         {
             this.Messagetype = Messagetype;
@@ -60,13 +61,7 @@ namespace ChatApp
 
     class ChatConnection
     {
-        public ChatConnection(Socket socket) {
-            this.socket = socket;
-            stream = new NetworkStream(socket);
-            sw = new StreamWriter(stream) { AutoFlush = true };
-            sr = new StreamReader(stream);
-
-        }
+       
         private Socket socket;
         private NetworkStream stream;
         private StreamReader sr;
@@ -76,44 +71,94 @@ namespace ChatApp
         public event Action<ProtocolMessage>? MessageReceived;
         public event Action? Disconnected;
 
-        public async Task SendAsync(ProtocolMessage message)
+        private bool isClosed;
+        private bool closedByLocal;
+
+        public ChatConnection(Socket socket)
         {
-            string json = JsonSerializer.Serialize<ProtocolMessage>(message);
-            await sw.WriteLineAsync(json);
+            this.socket = socket;
+            stream = new NetworkStream(socket);
+            sw = new StreamWriter(stream) { AutoFlush = true };
+            sr = new StreamReader(stream);
+
         }
+
+
+        public async Task SendAsync(ProtocolMessage message) //Needs an IOException catch if connection is dead
+        {
+            if (isClosed) return;
+            try
+            {
+                string json = JsonSerializer.Serialize<ProtocolMessage>(message);
+                await sw.WriteLineAsync(json);
+            } 
+            catch (IOException)
+            {
+                Close();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Connection was closed while sending.
+                Close();
+            }
+        }
+
+
+
         public async Task ReceiveAsync()
         {
             try
             {
-                while (true)
+                while (!isClosed)
                 {
-                    string? line = await sr.ReadLineAsync();
-                    if(line == null)
+                    try
                     {
-                        break;
+                        string? line = await sr.ReadLineAsync();
+                        if (line == null)
+                        {
+                            break;
+                        }
+                        var message = JsonSerializer.Deserialize<ProtocolMessage>(line);
+                        if (message != null)
+                        {
+                            MessageReceived?.Invoke(message);
+                        }
                     }
-                    var message = JsonSerializer.Deserialize<ProtocolMessage>(line);
-                    if(message != null)
+                    catch (JsonException) //Invalid input does not kill the connection
                     {
-                        MessageReceived?.Invoke(message);
+                        Debug.WriteLine("A JSON Exception occurred, " + "\n" +
+                                        "something is wrong with the text and the message could not be deserialized. " + 
+                                        "\n" + "Skipping message");
                     }
-                    
                 }
             }
             catch (IOException)
             {
-                //Connection broke
+                //Connection has dropped
+                Debug.WriteLine("A network error occurred, reciever shutting down...");
+            }
+            catch (ObjectDisposedException)
+            {
+                isClosed = true; //Kills the receiver loop
+                Debug.WriteLine("Close was called on the receiver, shutting down...");
             }
             finally
-            {
+            { 
                 Close();
+            if (closedByLocal)
+            {
                 Disconnected?.Invoke();
+            }
+
             }
         }
         public void Close()
         {
-            sw.Close();
-            sr.Close();
+            if (isClosed) return;
+            isClosed = true;
+            closedByLocal = true;
+            sr.Dispose();
+            sw.Dispose();
             socket?.Dispose();
             stream.Close();
         }
@@ -134,56 +179,47 @@ namespace ChatApp
         private String localip;
         private String myName;
 
-      
+
 
         public MainWindow()
         {
 
             InitializeComponent();
-         
+
         }
         private async void InviteConnector(String targetIP, int targetPort)
         {
 
-            try { 
-            
+            try
+            {
+
                 if (!IPAddress.TryParse(targetIP, out IPAddress? ip))
                 {
                     MessageBox.Show("Invalid IP, check your spelling and resend");
                     return;
                 }
-               
-                clientSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-                ChatConnection CC = new ChatConnection(clientSocket);
-                IPEndPoint userEndPoint = new IPEndPoint(ip, targetPort);
 
+                clientSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                IPEndPoint userEndPoint = new IPEndPoint(ip, targetPort);
                 await clientSocket.ConnectAsync(userEndPoint);
 
-                
+                ChatConnection cc = new ChatConnection(clientSocket); //Create connector class
 
-                //------------------------LEGACY-------------------------------------------------------------------
+                cc.MessageReceived += msg => HandleMessage(cc, msg);
+                cc.Disconnected += () => { MessageBox.Show("The other user disconnected"); };
 
-                if (UntangleMessage(line) is not ProtocolMessage Incoming)
-                {
-                    return;
-                }
-
-
-
-                if (Incoming.Messagetype == MessageType.Approved)
-                {
-                    MessageBox.Show("The other user " + Incoming.Name + " accepted!");
-                }
-                else if (Incoming.Messagetype == MessageType.Denied)
-                {
-                    MessageBox.Show("The other user " + Incoming.Name + " did not accept!");
-                }
-            }   //-----------------------------------------------------------------------------------------------
-            catch (SocketException s)
+                _ = cc.ReceiveAsync();
+                await cc.SendAsync(BuildMessage(MessageType.RequestConnect));
+            }
+            catch (SocketException)
             {
                 MessageBox.Show("No user listening on that port");
             }
+            catch (IOException)
+            {
+                MessageBox.Show("A network error occurred while connecting.");
             }
+        }
 
 
         private async void ListenerConnector(int targetPort)
@@ -197,34 +233,15 @@ namespace ChatApp
                 listenerSocket.Listen(5);
 
                 Socket connection = await listenerSocket.AcceptAsync();
-                ChatConnection CC = new ChatConnection(connection);
+                listenerSocket.Close();
+                ChatConnection cc = new ChatConnection(connection);
 
-                //------------------------------------------------------------------------
-
-                if (UntangleMessage(line) is not ProtocolMessage ReadLine)
-                {
-                    return;
-                }
-
-                if (ReadLine.Messagetype == MessageType.RequestConnect)
-                {
-
-                    MessageBoxResult result = MessageBox.Show(ReadLine.Name + " wants to chat. Accept?", "Invitation", MessageBoxButton.YesNo);
-
-                //-------------------LEGACY----------------------------------------------
-                    if (result == MessageBoxResult.Yes)
-                    {
-                        await sw.WriteLineAsync(BuildMessage(MessageType.Approved));
-                    }
-                    else if (result == MessageBoxResult.No)
-                    {
-                        await sw.WriteLineAsync(BuildMessage(MessageType.Denied));
-                            }
-                }
-                //-------------------------------------------------------------------------
+                cc.MessageReceived += msg => HandleMessage(cc, msg);
+                cc.Disconnected += () => { MessageBox.Show("The other user disconnected"); };
+                _ = cc.ReceiveAsync();
             }
 
-           
+
             catch (SocketException se)
             {
                 MessageBox.Show("The port could not be opened, it may already be in use");
@@ -238,24 +255,50 @@ namespace ChatApp
             return new ProtocolMessage(type, DateTime.Now, null, myName);
         }
 
-        private ProtocolMessage? UntangleMessage(String? line)
+
+        async void HandleMessage(ChatConnection cc, ProtocolMessage msg)
         {
-            if (line is null)
-            {
-                MessageBox.Show("The other user disconnected");
-                return null;
-            }
             try
             {
-                var ReadLine = JsonSerializer.Deserialize<ProtocolMessage>(line);
-                return ReadLine;
+                switch (msg.Messagetype)
+                {
+                    case MessageType.RequestConnect:
+                        MessageBoxResult result = MessageBox.Show(msg.Name + " wants to chat. Accept?", "Invitation", MessageBoxButton.YesNo);
+                        if (result == MessageBoxResult.Yes)
+                        {
+                            await cc.SendAsync(BuildMessage(MessageType.Approved));
+                        }
+                        else if (result == MessageBoxResult.No)
+                        {
+                            await cc.SendAsync(BuildMessage(MessageType.Denied));
+                            cc.Close();
+                        }
+                        break;
+
+                    case MessageType.Approved:
+                        MessageBox.Show(msg.Name + " accepted");
+                        break;
+
+                    case MessageType.Denied:
+                        MessageBox.Show(msg.Name + " did not accept");
+                        cc.Close();
+                        break;
+                }
             }
-            catch (JsonException s)
+            catch (IOException)
             {
-                MessageBox.Show("Invalid JSON object");
-                return null;
+                MessageBox.Show("The other user disconnected");
             }
         }
+        /*  NA,
+        Message,
+        RequestConnect,
+        Denied,
+        Approved,
+        UserExit,
+        Buzz
+        */
+
 
         private void Send_Message()
         {
@@ -270,7 +313,7 @@ namespace ChatApp
             int.TryParse(Portfield_Submit.Text, out SubmitPort);
             myName = Name_Field.Text;
             InviteConnector(SubmitIP, SubmitPort);
-            
+
 
         }
 
