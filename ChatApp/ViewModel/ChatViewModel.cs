@@ -2,21 +2,24 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Diagnostics.Eventing.Reader;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
+using static ChatApp.Model.ProtocolMessage;
+//using static System.Net.Mime.MediaTypeNames;
 
 namespace ChatApp.ViewModel
 {
     public class ChatViewModel : ViewModelBase
     {
         public ObservableCollection<ChatLine> Messages { get; } = new();
-        public ChatConnector Session { get; set; }
-        public string MyName;
-        public string OtherName;
+        private ChatConnector Session { get; set; }
+        private string MyName;
+        private string OtherName;
         private string typedText = "";
         public string TypedText
         {
@@ -50,7 +53,7 @@ namespace ChatApp.ViewModel
                 Messages.Add(new ChatLine
                 {
                     ChatName = "System",
-                    Text = OtherName + "disconnected."
+                    Text = OtherName + " disconnected.",
                     Local = false
                 });
             });
@@ -59,19 +62,50 @@ namespace ChatApp.ViewModel
         private void OnMessageRecieved(ProtocolMessage message) //Show the ProtocolMessage
         {
             if (message is null) return;
-
-            string sender = string.IsNullOrWhiteSpace(message.Name) ? OtherName : message.Name;
-
-            Application.Current?.Dispatcher.BeginInvoke(() =>
+            switch (message.Messagetype)
             {
-                Messages.Add(new ChatLine{ChatName = message.Name, Text = message.Message ?? string.Empty, Local = false});
-            });
+                case MessageType.Message:
+                    Messages.Add(new ChatLine { ChatName = OtherName, Text = message.Message ?? string.Empty, Local = false });
+                    break;
+                case MessageType.UserExit:
+                    OnDisconnect();
+                    break;
+                case MessageType.Buzz:
+                    //Buzz em
+                    break;
+            }
         }
 
-        private void Send()
+        private async void Send()
         {
-            Messages.Add(new ChatLine { ChatName = "Me", Text = TypedText, Local = true});
+            string text = TypedText;
+            Messages.Add(new ChatLine { ChatName = MyName, Text = text, Local = true});
+            
             TypedText = "";
+            try
+            {
+                await Session.SendAsync(new ProtocolMessage(MessageType.Message, DateTime.Now, text, MyName));
+            }
+            catch (IOException)
+            {
+                // add a system line: the message could not be sent
+            }
+        }
+
+        public async Task LeaveAsync()
+        {
+            try
+            {
+                await Session.SendAsync(new ProtocolMessage(MessageType.UserExit, DateTime.Now, null, MyName));
+            }
+            catch (IOException ex)
+            {
+                Debug.WriteLine("The user already disconnected");
+            }
+            finally
+            {
+                Session.Close();
+            }
         }
     }
 }

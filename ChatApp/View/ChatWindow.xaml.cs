@@ -1,4 +1,6 @@
-﻿using System;
+﻿using ChatApp.Model;
+using ChatApp.ViewModel;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -11,7 +13,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
-using ChatApp.ViewModel;
+using System.Xml.Linq;
 
 namespace ChatApp.View
 {
@@ -23,7 +25,7 @@ namespace ChatApp.View
         public ChatWindow()
         {
             InitializeComponent();
-            DataContext = new ChatViewModel();
+            Closed += (s, e) => _ = (DataContext as ChatViewModel)?.LeaveAsync();
         }
     }
 }

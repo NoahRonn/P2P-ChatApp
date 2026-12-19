@@ -17,7 +17,7 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Orientation="Horizontal" Margin="4">
-                            <TextBlock Text="{Binding Sender}" FontWeight="Bold"/>
+                            <TextBlock Text="{Binding ChatName}" FontWeight="Bold"/>
                             <TextBlock Text="{Binding Text}" Margin="6,0,0,0"/>
                         </StackPanel>
                     </DataTemplate>

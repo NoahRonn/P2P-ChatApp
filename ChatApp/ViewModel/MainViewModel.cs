@@ -30,6 +30,8 @@ namespace ChatApp.ViewModel
         public ICommand ConnectCommand { get; }
         public ICommand ListenCommand { get; }
 
+        public event Action<ChatViewModel>? ChatStarted;
+
         public MainViewModel()
         {
             ConnectCommand = new RelayCommand(_ => StartConnect());
@@ -83,7 +85,7 @@ namespace ChatApp.ViewModel
                 IPEndPoint userEndPoint = new IPEndPoint(ip, int.Parse(targetPort));
                 await clientSocket.ConnectAsync(userEndPoint);
 
-                ChatConnector cc = new ChatConnector(clientSocket); //Create connector class
+                ChatConnector cc = new ChatConnector(clientSocket); 
 
                 cc.MessageReceived += msg => HandleMessage(cc, msg);
                 cc.Disconnected += () => { MessageBox.Show("The other user disconnected"); };
@@ -139,13 +141,17 @@ namespace ChatApp.ViewModel
         {
             try
             {
+                if (msg.Name is null) throw new ChatProtocolException("The other user did not enter a name, this shouldn't be able to happen.");
+
                 switch (msg.Messagetype)
                 {
                     case MessageType.RequestConnect:
+                        if (msg.Name is null) throw new ChatProtocolException();
                         MessageBoxResult result = MessageBox.Show(msg.Name + " wants to chat. Accept?", "Invitation", MessageBoxButton.YesNo);
                         if (result == MessageBoxResult.Yes)
                         {
                             await cc.SendAsync(BuildMessage(MessageType.Approved));
+                            ChatStarted?.Invoke(new ChatViewModel(cc, UserName, msg.Name));
                         }
                         else if (result == MessageBoxResult.No)
                         {
@@ -155,7 +161,9 @@ namespace ChatApp.ViewModel
                         break;
 
                     case MessageType.Approved:
+                        if (msg.Name is null) throw new ChatProtocolException();
                         MessageBox.Show(msg.Name + " accepted");
+                        ChatStarted?.Invoke(new ChatViewModel(cc, UserName, msg.Name));
                         break;
 
                     case MessageType.Denied:
@@ -163,6 +171,10 @@ namespace ChatApp.ViewModel
                         cc.Close();
                         break;
                 }
+            }
+            catch (ChatProtocolException)
+            {
+                MessageBox.Show("There was an error with the other users name");
             }
             catch (IOException)
             {

@@ -18,7 +18,7 @@ namespace ChatApp.Model
         private NetworkStream stream;
         private StreamReader sr;
         private StreamWriter sw;
-        private String? otherName;
+
 
         public event Action<ProtocolMessage>? MessageReceived;
         public event Action? Disconnected;
