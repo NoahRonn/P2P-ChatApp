@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Shapes;
 using static ChatApp.Model.ProtocolMessage;
 //using static System.Net.Mime.MediaTypeNames;
 
@@ -18,8 +19,11 @@ namespace ChatApp.ViewModel
     {
         public ObservableCollection<ChatLine> Messages { get; } = new();
         private ChatConnector Session { get; set; }
+        private ConversationStorage storage = new ConversationStorage();
+        private Conversation conversation;
         private string MyName;
         private string OtherName;
+        private bool ConvoExist;
         private string typedText = "";
         public string TypedText
         {
@@ -30,48 +34,75 @@ namespace ChatApp.ViewModel
                 OnPropertyChanged();     
             }
         }
+        private bool Disconnected;
 
         public ICommand SendCommand { get; }
+        public ICommand BuzzCommand { get; }
+        public event Action? BuzzReceived;
+
 
         public ChatViewModel(ChatConnector connection, string myName, string otherName)
         {
             this.Session = connection;
             this.MyName = myName;
             this.OtherName = otherName;
+            this.conversation = new Conversation { OtherName = otherName, };
 
             Session.MessageReceived += OnMessageRecieved;
             Session.Disconnected += OnDisconnect;
 
 
             SendCommand = new RelayCommand(_ => Send(), _ => !string.IsNullOrWhiteSpace(TypedText));
+            BuzzCommand = new RelayCommand(_ => SendBuzz(), _ => !Disconnected);
         }
-
+        
         private void OnDisconnect()
         {
             Application.Current?.Dispatcher.BeginInvoke(() =>
             {
-                Messages.Add(new ChatLine
-                {
-                    ChatName = "System",
-                    Text = OtherName + " disconnected.",
-                    Local = false
-                });
+                if (Disconnected) return;
+                Disconnected = true;
+                Messages.Add(new ChatLine{ChatName = "System",Text = OtherName + " disconnected.", Local = false});
             });
         }
 
-        private void OnMessageRecieved(ProtocolMessage message) //Show the ProtocolMessage
+        private async void SendBuzz()
+        {
+
+            try
+            {
+                await Session.SendAsync(new ProtocolMessage(MessageType.Buzz, DateTime.Now, null, MyName));
+                Messages.Add(new ChatLine { ChatName = "System", Text = "You sent a buzz.", Local = true });
+            }
+            catch (IOException)
+            {
+                Messages.Add(new ChatLine { ChatName = "System", Text = "The buzz could not be sent.", Local = false });
+            }
+        }
+
+
+
+        private void OnMessageRecieved(ProtocolMessage message) 
         {
             if (message is null) return;
             switch (message.Messagetype)
             {
                 case MessageType.Message:
-                    Messages.Add(new ChatLine { ChatName = OtherName, Text = message.Message ?? string.Empty, Local = false });
+                    var line = (new ChatLine { ChatName = OtherName, Text = message.Message ?? string.Empty, Local = false });
+                    Application.Current?.Dispatcher.BeginInvoke(async () => //Thread magic
+                    {
+                        Messages.Add(line);
+                        SaveLine(line);
+                    });
                     break;
                 case MessageType.UserExit:
                     OnDisconnect();
                     break;
                 case MessageType.Buzz:
-                    //Buzz em
+
+
+                    Messages.Add(new ChatLine { ChatName = "System", Text = OtherName + " sent a buzz!", Local = false });
+                    BuzzReceived?.Invoke();
                     break;
             }
         }
@@ -79,26 +110,49 @@ namespace ChatApp.ViewModel
         private async void Send()
         {
             string text = TypedText;
-            Messages.Add(new ChatLine { ChatName = MyName, Text = text, Local = true});
+            var line = (new ChatLine { ChatName = MyName, Text = text, Local = true});
+            Messages.Add(line);
             
             TypedText = "";
             try
             {
+                
                 await Session.SendAsync(new ProtocolMessage(MessageType.Message, DateTime.Now, text, MyName));
             }
             catch (IOException)
             {
-                // add a system line: the message could not be sent
+                Messages.Add(new ChatLine{ChatName = "System", Text = "Message could not be sent.", Local = false});
+                return;
             }
+            SaveLine(line);
         }
 
-        public async Task LeaveAsync()
+        private async void SaveLine(ChatLine line)
         {
             try
             {
+                if (!ConvoExist)
+                {
+                    await storage.SaveConversation(conversation);
+                    ConvoExist = true;
+                }
+                await storage.FileSaver(conversation.Id, line);
+            }
+            catch (StorageException)
+            {
+                Debug.WriteLine("Could not save message to conversation history");
+                Messages.Add(new ChatLine { ChatName = "System", Text = "This message could not be saved to the history.", Local = false });
+            }
+        }
+
+        public async Task LeaveSession()
+        {
+            try
+            {
+
                 await Session.SendAsync(new ProtocolMessage(MessageType.UserExit, DateTime.Now, null, MyName));
             }
-            catch (IOException ex)
+            catch (IOException)
             {
                 Debug.WriteLine("The user already disconnected");
             }

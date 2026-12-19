@@ -27,15 +27,20 @@ namespace ChatApp.ViewModel
 
         private String localip;
 
+        private HashSet<ChatConnector> activeChats = new();
+
         public ICommand ConnectCommand { get; }
         public ICommand ListenCommand { get; }
 
         public event Action<ChatViewModel>? ChatStarted;
+        public ICommand HistoryCommand { get; }
+        public event Action<HistoryViewModel>? HistoryRequested;
 
         public MainViewModel()
         {
             ConnectCommand = new RelayCommand(_ => StartConnect());
             ListenCommand = new RelayCommand(_ => StartListen());
+            HistoryCommand = new RelayCommand(_ => HistoryRequested?.Invoke(new HistoryViewModel()));
         }
 
         private void StartConnect()
@@ -85,12 +90,12 @@ namespace ChatApp.ViewModel
                 IPEndPoint userEndPoint = new IPEndPoint(ip, int.Parse(targetPort));
                 await clientSocket.ConnectAsync(userEndPoint);
 
-                ChatConnector cc = new ChatConnector(clientSocket); 
+                ChatConnector cc = new ChatConnector(clientSocket);
 
                 cc.MessageReceived += msg => HandleMessage(cc, msg);
-                cc.Disconnected += () => { MessageBox.Show("The other user disconnected"); };
+                cc.Disconnected += () => { if (!activeChats.Contains(cc)) MessageBox.Show("The other user disconnected"); };
 
-                _ = cc.ReceiveAsync();
+                _ = cc.Receiver();
                 await cc.SendAsync(BuildMessage(MessageType.RequestConnect));
             }
             catch (SocketException)
@@ -118,12 +123,11 @@ namespace ChatApp.ViewModel
                 ChatConnector cc = new ChatConnector(connection);
 
                 cc.MessageReceived += msg => HandleMessage(cc, msg);
-                cc.Disconnected += () => { MessageBox.Show("The other user disconnected"); };
-                _ = cc.ReceiveAsync();
+                _ = cc.Receiver();
+                cc.Disconnected += () => { if (!activeChats.Contains(cc)) MessageBox.Show("The other user disconnected"); };
             }
 
-
-            catch (SocketException se)
+            catch (SocketException)
             {
                 MessageBox.Show("The port could not be opened, it may already be in use");
                 return;
@@ -139,21 +143,22 @@ namespace ChatApp.ViewModel
 
         async void HandleMessage(ChatConnector cc, ProtocolMessage msg)
         {
+            if (activeChats.Contains(cc)) return;
             try
             {
-                if (msg.Name is null) throw new ChatProtocolException("The other user did not enter a name, this shouldn't be able to happen.");
 
                 switch (msg.Messagetype)
                 {
                     case MessageType.RequestConnect:
                         if (msg.Name is null) throw new ChatProtocolException();
-                        MessageBoxResult result = MessageBox.Show(msg.Name + " wants to chat. Accept?", "Invitation", MessageBoxButton.YesNo);
-                        if (result == MessageBoxResult.Yes)
+                        MessageBoxResult ChatAsk = MessageBox.Show(msg.Name + " wants to chat. Accept?", "Invitation", MessageBoxButton.YesNo);
+                        if (ChatAsk == MessageBoxResult.Yes)
                         {
                             await cc.SendAsync(BuildMessage(MessageType.Approved));
+                            activeChats.Add(cc);
                             ChatStarted?.Invoke(new ChatViewModel(cc, UserName, msg.Name));
                         }
-                        else if (result == MessageBoxResult.No)
+                        else if (ChatAsk == MessageBoxResult.No)
                         {
                             await cc.SendAsync(BuildMessage(MessageType.Denied));
                             cc.Close();
@@ -163,6 +168,7 @@ namespace ChatApp.ViewModel
                     case MessageType.Approved:
                         if (msg.Name is null) throw new ChatProtocolException();
                         MessageBox.Show(msg.Name + " accepted");
+                        activeChats.Add(cc);
                         ChatStarted?.Invoke(new ChatViewModel(cc, UserName, msg.Name));
                         break;
 
@@ -175,10 +181,18 @@ namespace ChatApp.ViewModel
             catch (ChatProtocolException)
             {
                 MessageBox.Show("There was an error with the other users name");
+                if (!cc.IsClosed) // If an exception triggers, close it
+                {
+                    cc.Close();
+                }
             }
             catch (IOException)
             {
                 MessageBox.Show("Could not send send message");
+                if (!cc.IsClosed) // If an exception triggers, close it
+                {
+                    cc.Close();
+                }
             }
         }
     }

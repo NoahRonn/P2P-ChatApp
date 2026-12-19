@@ -1,31 +1,27 @@
-﻿using ChatApp.Model;
-using ChatApp.ViewModel;
+﻿using ChatApp.ViewModel;
 using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using System.Media;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
-using System.Xml.Linq;
+
 
 namespace ChatApp.View
 {
-    /// <summary>
-    /// Interaction logic for ChatWindow.xaml
-    /// </summary>
     public partial class ChatWindow : Window
     {
         public ChatWindow()
         {
             InitializeComponent();
-            Closed += (s, e) => _ = (DataContext as ChatViewModel)?.LeaveAsync();
+            Loaded += (s, e) =>
+            {
+                if (DataContext is ChatViewModel vm) vm.BuzzReceived += OnBuzz;
+            };
+
+            Closed += (s, e) => _ = (DataContext as ChatViewModel)?.LeaveSession();
+        }
+
+        private void OnBuzz()
+        {
+            SystemSounds.Exclamation.Play();
         }
     }
 }

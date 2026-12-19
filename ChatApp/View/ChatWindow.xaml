@@ -30,6 +30,8 @@
                     Content="Send"
                     Command="{Binding SendCommand}"
                     Margin="4,0,0,0"/>
+            <Button DockPanel.Dock="Right" Content="Buzz"
+        Command="{Binding BuzzCommand}" Margin="4,0,0,0"/>
             <TextBox Text="{Binding TypedText, UpdateSourceTrigger=PropertyChanged}"/>
         </DockPanel>
     </Grid>

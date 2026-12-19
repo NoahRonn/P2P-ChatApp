@@ -45,9 +45,17 @@ namespace ChatApp
 
             InitializeComponent();
             MainViewModel mvm = new MainViewModel();
-            mvm.ChatStarted += chatVm => new ChatWindow { DataContext = chatVm }.Show();
+            mvm.ChatStarted += async chatVm =>
+            {
+
+                var chatWindow = new ChatWindow { DataContext = chatVm };
+                chatWindow.Show();
+            };
+            mvm.HistoryRequested += hvm => new HistoryWindow { DataContext = hvm }.Show();
             DataContext = mvm;
         }
+
+        
     }
 }
 

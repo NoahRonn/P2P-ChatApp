@@ -23,8 +23,8 @@ namespace ChatApp.Model
         public event Action<ProtocolMessage>? MessageReceived;
         public event Action? Disconnected;
 
-        private bool isClosed;
-        private bool closedByLocal;
+        public bool IsClosed { get; private set; }
+
 
         public ChatConnector(Socket socket)
         {
@@ -38,18 +38,18 @@ namespace ChatApp.Model
 
         public async Task SendAsync(ProtocolMessage message) //Needs an IOException catch if connection is dead
         {
-            if (isClosed) return;
+            if (IsClosed) return;
             string json = JsonSerializer.Serialize<ProtocolMessage>(message);
             await sw.WriteLineAsync(json);
         }
 
 
 
-        public async Task ReceiveAsync()
+        public async Task Receiver()
         {
             try
             {
-                while (!isClosed)
+                while (!IsClosed)
                 {
                     try
                     {
@@ -89,21 +89,20 @@ namespace ChatApp.Model
             }
             catch (ObjectDisposedException)
             {
-                isClosed = true; //Kills the receiver loop
+                IsClosed = true; //Kills the loop
                 Debug.WriteLine("Close was called on the receiver, shutting down...");
             }
             finally
             {
-                bool endedByOtherSide = !isClosed;
+                bool endedByOtherSide = !IsClosed;
                 Close();
                 if (endedByOtherSide) Disconnected?.Invoke();
             }
         }
         public void Close()
         {
-            if (isClosed) return;
-            isClosed = true;
-            closedByLocal = true;
+            if (IsClosed) return;
+            IsClosed = true;
             sr.Dispose();
             sw.Dispose();
             socket?.Dispose();
